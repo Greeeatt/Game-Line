@@ -45,13 +45,13 @@ jobs:
           path = Path("_site/src/main.js")
           source = path.read_text()
           pattern = re.compile(
-              r"app\\.scene\\.fog = pc\\.FOG_EXP2;\\s*"
-              r"app\\.scene\\.fogColor = new pc\\.Color\\(0\\.035, 0\\.047, 0\\.044\\);\\s*"
-              r"app\\.scene\\.fogDensity = 0\\.012;"
+              r"app\.scene\.fog = pc\.FOG_EXP2;\s*"
+              r"app\.scene\.fogColor = new pc\.Color\(0\.035, 0\.047, 0\.044\);\s*"
+              r"app\.scene\.fogDensity = 0\.012;"
           )
           replacement = (
-              "    app.scene.fog.type = pc.FOG_EXP2;\\n"
-              "    app.scene.fog.color = new pc.Color(0.035, 0.047, 0.044);\\n"
+              "    app.scene.fog.type = pc.FOG_EXP2;\n"
+              "    app.scene.fog.color = new pc.Color(0.035, 0.047, 0.044);\n"
               "    app.scene.fog.density = 0.012;"
           )
           source, count = pattern.subn(lambda _: replacement, source, count=1)
