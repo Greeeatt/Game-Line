@@ -39,13 +39,14 @@ jobs:
           unzip -q /tmp/line04-pages-root.zip -d _site
 
           # PlayCanvas 2.x exposes scene.fog as a getter-only FogParams object.
+          # Bump the service-worker cache so mobile browsers discard stale JS.
           python3 - <<'PY'
           import re
           from pathlib import Path
           path = Path("_site/src/main.js")
           source = path.read_text()
           pattern = re.compile(
-              r"app\.scene\.fog = pc\.FOG_EXP2;\s*"
+              r"(?m)^[ \t]*app\.scene\.fog = pc\.FOG_EXP2;\s*"
               r"app\.scene\.fogColor = new pc\.Color\(0\.035, 0\.047, 0\.044\);\s*"
               r"app\.scene\.fogDensity = 0\.012;"
           )
@@ -58,13 +59,21 @@ jobs:
           if count != 1:
               raise SystemExit("Expected legacy fog block was not found; refusing to deploy an unpatched game.")
           path.write_text(source)
-          print("Applied PlayCanvas 2.x fog API fix.")
+
+          sw_path = Path("_site/sw.js")
+          sw_source = sw_path.read_text()
+          if "line04-shell-v3" not in sw_source:
+              raise SystemExit("Expected old service-worker cache version was not found.")
+          sw_path.write_text(sw_source.replace("line04-shell-v3", "line04-shell-v4", 1))
+          print("Applied PlayCanvas fog fix and bumped service-worker cache to v4.")
           PY
 
           test -s _site/index.html
           test -s _site/src/main.js
           test -s _site/styles.css
           test -s _site/sw.js
+          grep -q 'app.scene.fog.type = pc.FOG_EXP2' _site/src/main.js
+          grep -q "line04-shell-v4" _site/sw.js
           test -s _site/manifest.webmanifest
           echo "Verified static game package."
 
