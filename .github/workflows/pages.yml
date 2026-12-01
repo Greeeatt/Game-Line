@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     paths:
-      - "line04-pages-root.zip.b64"
+      - "bundle/chunk-*.b64"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -27,27 +27,30 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Configure GitHub Pages
-        uses: actions/configure-pages@v6
-        with:
-          enablement: true
+        uses: actions/configure-pages@v5
 
-      - name: Restore static game bundle
+      - name: Reassemble and validate game bundle
         run: |
+          cat bundle/chunk-*.b64 > /tmp/line04.b64
+          test "$(wc -c < /tmp/line04.b64)" -eq 50072
+          base64 --decode /tmp/line04.b64 > /tmp/line04-pages-root.zip
+          unzip -t /tmp/line04-pages-root.zip
           mkdir -p _site
-          base64 --decode line04-pages-root.zip.b64 > /tmp/line04-pages-root.zip
           unzip -q /tmp/line04-pages-root.zip -d _site
           test -s _site/index.html
           test -s _site/src/main.js
           test -s _site/styles.css
+          test -s _site/sw.js
+          test -s _site/manifest.webmanifest
 
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v5
+        uses: actions/upload-pages-artifact@v4
         with:
           path: _site
 
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@v4
