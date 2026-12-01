@@ -29,11 +29,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
-      - name: Configure GitHub Pages
-        uses: actions/configure-pages@v5
-        with:
-          enablement: true
-
       - name: Reassemble and validate game bundle
         run: |
           cat bundle/chunk-*.b64 > /tmp/line04.b64
@@ -47,6 +42,10 @@ jobs:
           test -s _site/styles.css
           test -s _site/sw.js
           test -s _site/manifest.webmanifest
+          echo "Verified static game package."
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v4
