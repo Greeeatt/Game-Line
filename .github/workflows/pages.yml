@@ -43,20 +43,21 @@ jobs:
           import re
           from pathlib import Path
 
+          nl = chr(10)
           main_path = Path("_site/src/main.js")
           source = main_path.read_text()
 
           # Correct the PlayCanvas 2.x fog API.
           fog_pattern = re.compile(
-              r"(?m)^[ \\t]*app\\.scene\\.fog = pc\\.FOG_EXP2;\\s*"
-              r"app\\.scene\\.fogColor = new pc\\.Color\\(0\\.035, 0\\.047, 0\\.044\\);\\s*"
-              r"app\\.scene\\.fogDensity = 0\\.012;"
+              r"(?m)^[ \t]*app\.scene\.fog = pc\.FOG_EXP2;\s*"
+              r"app\.scene\.fogColor = new pc\.Color\(0\.035, 0\.047, 0\.044\);\s*"
+              r"app\.scene\.fogDensity = 0\.012;"
           )
-          fog_replacement = (
-              "    app.scene.fog.type = pc.FOG_EXP2;\\n"
-              "    app.scene.fog.color = new pc.Color(0.035, 0.047, 0.044);\\n"
+          fog_replacement = nl.join([
+              "    app.scene.fog.type = pc.FOG_EXP2;",
+              "    app.scene.fog.color = new pc.Color(0.035, 0.047, 0.044);",
               "    app.scene.fog.density = 0.012;"
-          )
+          ])
           source, fog_count = fog_pattern.subn(lambda _: fog_replacement, source, count=1)
           if fog_count != 1 and "app.scene.fog.type = pc.FOG_EXP2;" not in source:
               raise SystemExit("PlayCanvas fog source pattern was not found.")
@@ -66,9 +67,9 @@ jobs:
               marker = "let phoneIndicatorLight = null;"
               if marker not in source:
                   raise SystemExit("phoneIndicatorLight declaration was not found.")
-              source = source.replace(marker, marker + "\\nlet phonePulseClock = 0;", 1)
+              source = source.replace(marker, marker + nl + "let phonePulseClock = 0;", 1)
 
-          # Request landscape after entering fullscreen. Unsupported browsers fall back to a rotate-device overlay.
+          # Request landscape after entering fullscreen. Unsupported browsers use a rotate-device overlay.
           old_fullscreen = """function requestFullscreenOnMobile() {
             if (!isTouchDevice()) return;
             const root = document.documentElement;
@@ -98,7 +99,7 @@ jobs:
           elif "window.screen?.orientation?.lock?.('landscape')" not in source:
               raise SystemExit("Mobile fullscreen function was not found.")
 
-          # Run the start transition even if the browser blocks audio/fullscreen APIs; surface any real game error.
+          # Run game start even if browser APIs refuse fullscreen/audio; show an actionable error if game setup fails.
           old_start = """$('start-button').addEventListener('click', () => { if (!silentMode) audioEngine?.ensure(); startNewGame(); });"""
           new_start = """$('start-button').addEventListener('click', () => {
             requestFullscreenOnMobile();
@@ -125,20 +126,28 @@ jobs:
                   raise SystemExit("Orientation resize listener was not found.")
               source = source.replace(
                   resize_listener,
-                  resize_listener + "\\n  window.addEventListener('orientationchange', updateOrientationHint);\\n  window.screen?.orientation?.addEventListener?.('change', updateOrientationHint);",
+                  nl.join([
+                      resize_listener,
+                      "  window.addEventListener('orientationchange', updateOrientationHint);",
+                      "  window.screen?.orientation?.addEventListener?.('change', updateOrientationHint);"
+                  ]),
                   1
               )
 
-          # Ensure the game remains usable as soon as the player rotates the phone.
-          source = source.replace(
-              "  requestFullscreenOnMobile();\\n}",
-              "  requestFullscreenOnMobile();\\n  updateOrientationHint();\\n}",
-              2
-          )
-
+          # Re-evaluate the viewport when the game begins or a save is resumed.
+          start_refresh = "  requestFullscreenOnMobile();" + nl + "}"
+          if source.count(start_refresh) < 2:
+              if "  updateOrientationHint();" not in source:
+                  raise SystemExit("Expected mobile start/resume orientation points were not found.")
+          else:
+              source = source.replace(
+                  start_refresh,
+                  "  requestFullscreenOnMobile();" + nl + "  updateOrientationHint();" + nl + "}",
+                  2
+              )
           main_path.write_text(source)
 
-          # Make portrait gameplay impossible to mistake for the intended layout.
+          # Full-screen landscape prompt when screen.orientation.lock is unavailable or denied.
           html_path = Path("_site/index.html")
           html = html_path.read_text()
           old_hint = '<div id="orientation-hint" class="hidden">Для более удобного обзора поверните устройство горизонтально.</div>'
@@ -151,7 +160,8 @@ jobs:
 
           css_path = Path("_site/styles.css")
           css = css_path.read_text()
-          css += """
+          if "Landscape-first mobile gameplay fallback" not in css:
+              css += """
           /* Landscape-first mobile gameplay fallback when screen.orientation.lock is unavailable. */
           #orientation-hint {
             position: absolute; inset: 0; z-index: 40; display: flex;
@@ -173,9 +183,9 @@ jobs:
             70%, 100% { transform: rotate(90deg); opacity: 1; }
           }
           """
-          css_path.write_text(css)
+              css_path.write_text(css)
 
-          # Bump the service-worker cache so mobile browsers discard stale JS and CSS.
+          # Invalidate old mobile caches so the fixed JS/CSS are fetched.
           sw_path = Path("_site/sw.js")
           sw_source = sw_path.read_text()
           if "line04-shell-v3" in sw_source:
@@ -186,8 +196,8 @@ jobs:
               raise SystemExit("Service worker cache version was not recognized.")
           sw_path.write_text(sw_source)
 
-          print("Applied fog API fix, start-button ReferenceError fix, and landscape lock/fallback.")
-          
+          print("Applied fog API fix, phonePulseClock declaration, start error guard, and landscape lock/fallback.")
+
           PY
 
           test -s _site/index.html
