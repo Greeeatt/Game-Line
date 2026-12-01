@@ -38,44 +38,170 @@ jobs:
           mkdir -p _site
           unzip -q /tmp/line04-pages-root.zip -d _site
 
-          # PlayCanvas 2.x exposes scene.fog as a getter-only FogParams object.
-          # Bump the service-worker cache so mobile browsers discard stale JS.
+          # Apply targeted compatibility hotfixes to the existing game.
           python3 - <<'PY'
           import re
           from pathlib import Path
-          path = Path("_site/src/main.js")
-          source = path.read_text()
-          pattern = re.compile(
-              r"(?m)^[ \t]*app\.scene\.fog = pc\.FOG_EXP2;\s*"
-              r"app\.scene\.fogColor = new pc\.Color\(0\.035, 0\.047, 0\.044\);\s*"
-              r"app\.scene\.fogDensity = 0\.012;"
+
+          main_path = Path("_site/src/main.js")
+          source = main_path.read_text()
+
+          # Correct the PlayCanvas 2.x fog API.
+          fog_pattern = re.compile(
+              r"(?m)^[ \\t]*app\\.scene\\.fog = pc\\.FOG_EXP2;\\s*"
+              r"app\\.scene\\.fogColor = new pc\\.Color\\(0\\.035, 0\\.047, 0\\.044\\);\\s*"
+              r"app\\.scene\\.fogDensity = 0\\.012;"
           )
-          replacement = (
-              "    app.scene.fog.type = pc.FOG_EXP2;\n"
-              "    app.scene.fog.color = new pc.Color(0.035, 0.047, 0.044);\n"
+          fog_replacement = (
+              "    app.scene.fog.type = pc.FOG_EXP2;\\n"
+              "    app.scene.fog.color = new pc.Color(0.035, 0.047, 0.044);\\n"
               "    app.scene.fog.density = 0.012;"
           )
-          source, count = pattern.subn(lambda _: replacement, source, count=1)
-          if count != 1:
-              raise SystemExit("Expected legacy fog block was not found; refusing to deploy an unpatched game.")
-          path.write_text(source)
+          source, fog_count = fog_pattern.subn(lambda _: fog_replacement, source, count=1)
+          if fog_count != 1 and "app.scene.fog.type = pc.FOG_EXP2;" not in source:
+              raise SystemExit("PlayCanvas fog source pattern was not found.")
 
+          # Fix the start-button ReferenceError: this module uses strict mode.
+          if "let phonePulseClock = 0;" not in source:
+              marker = "let phoneIndicatorLight = null;"
+              if marker not in source:
+                  raise SystemExit("phoneIndicatorLight declaration was not found.")
+              source = source.replace(marker, marker + "\\nlet phonePulseClock = 0;", 1)
+
+          # Request landscape after entering fullscreen. Unsupported browsers fall back to a rotate-device overlay.
+          old_fullscreen = """function requestFullscreenOnMobile() {
+            if (!isTouchDevice()) return;
+            const root = document.documentElement;
+            if (root.requestFullscreen && !document.fullscreenElement) root.requestFullscreen().catch(() => {});
+          }"""
+          new_fullscreen = """function requestFullscreenOnMobile() {
+            if (!isTouchDevice()) return;
+            const root = document.documentElement;
+            const lockLandscape = () => {
+              try {
+                const pending = window.screen?.orientation?.lock?.('landscape');
+                if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+              } catch { /* orientation locking is optional and browser-dependent */ }
+            };
+            if (!document.fullscreenElement && typeof root.requestFullscreen === 'function') {
+              try {
+                const pending = root.requestFullscreen();
+                if (pending && typeof pending.then === 'function') pending.then(lockLandscape).catch(lockLandscape);
+                else lockLandscape();
+              } catch { lockLandscape(); }
+            } else {
+              lockLandscape();
+            }
+          }"""
+          if old_fullscreen in source:
+              source = source.replace(old_fullscreen, new_fullscreen, 1)
+          elif "window.screen?.orientation?.lock?.('landscape')" not in source:
+              raise SystemExit("Mobile fullscreen function was not found.")
+
+          # Run the start transition even if the browser blocks audio/fullscreen APIs; surface any real game error.
+          old_start = """$('start-button').addEventListener('click', () => { if (!silentMode) audioEngine?.ensure(); startNewGame(); });"""
+          new_start = """$('start-button').addEventListener('click', () => {
+            requestFullscreenOnMobile();
+            try {
+              startNewGame();
+              updateOrientationHint();
+            } catch (error) {
+              console.error('LINE04 start failed:', error);
+              started = false; paused = true;
+              ui.menu.classList.remove('hidden');
+              ui.errorMessage.textContent = 'Не удалось начать смену: ' + (error?.message || 'неизвестная ошибка');
+              ui.error.classList.remove('hidden');
+            }
+          });"""
+          if old_start in source:
+              source = source.replace(old_start, new_start, 1)
+          elif "LINE04 start failed:" not in source:
+              raise SystemExit("Start-button event handler was not found.")
+
+          # Refresh the portrait warning after every orientation transition.
+          resize_listener = "window.addEventListener('resize', updateOrientationHint);"
+          if "window.addEventListener('orientationchange', updateOrientationHint);" not in source:
+              if resize_listener not in source:
+                  raise SystemExit("Orientation resize listener was not found.")
+              source = source.replace(
+                  resize_listener,
+                  resize_listener + "\\n  window.addEventListener('orientationchange', updateOrientationHint);\\n  window.screen?.orientation?.addEventListener?.('change', updateOrientationHint);",
+                  1
+              )
+
+          # Ensure the game remains usable as soon as the player rotates the phone.
+          source = source.replace(
+              "  requestFullscreenOnMobile();\\n}",
+              "  requestFullscreenOnMobile();\\n  updateOrientationHint();\\n}",
+              2
+          )
+
+          main_path.write_text(source)
+
+          # Make portrait gameplay impossible to mistake for the intended layout.
+          html_path = Path("_site/index.html")
+          html = html_path.read_text()
+          old_hint = '<div id="orientation-hint" class="hidden">Для более удобного обзора поверните устройство горизонтально.</div>'
+          new_hint = '<div id="orientation-hint" class="hidden" role="status" aria-live="polite"><span class="orientation-icon" aria-hidden="true">↻</span><strong>ПОВЕРНИТЕ ТЕЛЕФОН</strong><small>ИГРА РАССЧИТАНА НА ГОРИЗОНТАЛЬНЫЙ ЭКРАН</small></div>'
+          if old_hint in html:
+              html = html.replace(old_hint, new_hint, 1)
+          elif 'id="orientation-hint"' not in html or 'ПОВЕРНИТЕ ТЕЛЕФОН' not in html:
+              raise SystemExit("Orientation hint element was not found.")
+          html_path.write_text(html)
+
+          css_path = Path("_site/styles.css")
+          css = css_path.read_text()
+          css += """
+          /* Landscape-first mobile gameplay fallback when screen.orientation.lock is unavailable. */
+          #orientation-hint {
+            position: absolute; inset: 0; z-index: 40; display: flex;
+            flex-direction: column; align-items: center; justify-content: center;
+            gap: 14px; padding: 28px; text-align: center; pointer-events: auto;
+            transform: none; left: 0; top: 0; max-width: none;
+            background: radial-gradient(ellipse at center, rgba(21,27,26,.98), rgba(3,6,7,.99));
+            color: #d7d0c0; font: 11px 'IBM Plex Mono', monospace; letter-spacing: .16em;
+          }
+          #orientation-hint.hidden { display: none !important; }
+          #orientation-hint .orientation-icon {
+            display: block; font: 52px/1 system-ui, sans-serif; color: #c3a77a;
+            animation: orientation-turn 2.2s ease-in-out infinite;
+          }
+          #orientation-hint strong { font-size: 13px; font-weight: 400; }
+          #orientation-hint small { max-width: 290px; color: #8f968d; font-size: 9px; line-height: 1.8; }
+          @keyframes orientation-turn {
+            0%, 28% { transform: rotate(0deg); opacity: .7; }
+            70%, 100% { transform: rotate(90deg); opacity: 1; }
+          }
+          """
+          css_path.write_text(css)
+
+          # Bump the service-worker cache so mobile browsers discard stale JS and CSS.
           sw_path = Path("_site/sw.js")
           sw_source = sw_path.read_text()
-          if "line04-shell-v3" not in sw_source:
-              raise SystemExit("Expected old service-worker cache version was not found.")
-          sw_path.write_text(sw_source.replace("line04-shell-v3", "line04-shell-v4", 1))
-          print("Applied PlayCanvas fog fix and bumped service-worker cache to v4.")
+          if "line04-shell-v3" in sw_source:
+              sw_source = sw_source.replace("line04-shell-v3", "line04-shell-v5", 1)
+          elif "line04-shell-v4" in sw_source:
+              sw_source = sw_source.replace("line04-shell-v4", "line04-shell-v5", 1)
+          elif "line04-shell-v5" not in sw_source:
+              raise SystemExit("Service worker cache version was not recognized.")
+          sw_path.write_text(sw_source)
+
+          print("Applied fog API fix, start-button ReferenceError fix, and landscape lock/fallback.")
+          
           PY
 
           test -s _site/index.html
           test -s _site/src/main.js
           test -s _site/styles.css
           test -s _site/sw.js
+          grep -q 'let phonePulseClock = 0;' _site/src/main.js
+          grep -q "lock?.('landscape')" _site/src/main.js
+          grep -q 'ПОВЕРНИТЕ ТЕЛЕФОН' _site/index.html
           grep -q 'app.scene.fog.type = pc.FOG_EXP2' _site/src/main.js
-          grep -q "line04-shell-v4" _site/sw.js
+          grep -q 'line04-shell-v5' _site/sw.js
+          node --check _site/src/main.js
           test -s _site/manifest.webmanifest
-          echo "Verified static game package."
+          echo "Verified static game package and mobile hotfixes."
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
