@@ -59,7 +59,9 @@ jobs:
               raise SystemExit("Expected legacy fog block was not found; refusing to deploy an unpatched game.")
           path.write_text(source)
           print("Applied PlayCanvas 2.x fog API fix.")
-          PY          test -s _site/index.html
+          PY
+
+          test -s _site/index.html
           test -s _site/src/main.js
           test -s _site/styles.css
           test -s _site/sw.js
