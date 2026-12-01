@@ -69,6 +69,38 @@ jobs:
                   raise SystemExit("phoneIndicatorLight declaration was not found.")
               source = source.replace(marker, marker + nl + "let phonePulseClock = 0;", 1)
 
+          # Capture camera swipes in the document capture phase; HUD layers can no longer intercept them.
+          touch_start = "  // Right-side touch swipes control camera."
+          touch_end = "  const base = $('joystick-base')"
+          touch_i = source.find(touch_start)
+          touch_j = source.find(touch_end, touch_i)
+          if touch_i >= 0 and touch_j > touch_i:
+              new_touch = nl.join([
+                  "  // Touch look is captured above transparent HUD layers and works with a second finger alongside movement.",
+                  "  const lookBlockedTargets = '#joystick-zone, .right-controls, .hud-actions, #modal-layer, #pause-screen, #menu, #loading, #error-screen, button, input, select, textarea';",
+                  "  document.addEventListener('pointerdown', e => {",
+                  "    if (!isTouchDevice() || e.pointerType === 'mouse' || !started || paused || gameOver) return;",
+                  "    if (e.target instanceof Element && e.target.closest(lookBlockedTargets)) return;",
+                  "    controls.lookPointer = { id: e.pointerId, x: e.clientX, y: e.clientY };",
+                  "    try { e.target?.setPointerCapture?.(e.pointerId); } catch { /* document keeps receiving pointer events */ }",
+                  "  }, true);",
+                  "  document.addEventListener('pointermove', e => {",
+                  "    if (!controls.lookPointer || controls.lookPointer.id !== e.pointerId || !started || paused || gameOver) return;",
+                  "    const dx = e.clientX - controls.lookPointer.x, dy = e.clientY - controls.lookPointer.y;",
+                  "    controls.lookPointer.x = e.clientX; controls.lookPointer.y = e.clientY;",
+                  "    player.yaw -= dx * lookSensitivity * 1.65;",
+                  "    player.pitch = Math.max(-65, Math.min(65, player.pitch - dy * lookSensitivity * 1.15));",
+                  "  }, true);",
+                  "  const releaseLook = e => { if (controls.lookPointer?.id === e.pointerId) controls.lookPointer = null; };",
+                  "  document.addEventListener('pointerup', releaseLook, true);",
+                  "  document.addEventListener('pointercancel', releaseLook, true);",
+                  "  document.addEventListener('lostpointercapture', releaseLook, true);",
+                  ""
+              ])
+              source = source[:touch_i] + new_touch + nl + source[touch_j:]
+          elif "const lookBlockedTargets" not in source:
+              raise SystemExit("Original camera swipe handlers were not found.")
+
           # Request landscape after entering fullscreen. Unsupported browsers use a rotate-device overlay.
           old_fullscreen = """function requestFullscreenOnMobile() {
             if (!isTouchDevice()) return;
@@ -150,6 +182,12 @@ jobs:
           # Full-screen landscape prompt when screen.orientation.lock is unavailable or denied.
           html_path = Path("_site/index.html")
           html = html_path.read_text()
+          old_caption = '<div class="look-caption">ПРОВЕДИТЕ ПАЛЬЦЕМ ДЛЯ ОСМОТРА</div>'
+          new_caption = '<div class="look-caption">СВАЙП ДЛЯ ОБЗОРА · НЕ ЗАДЕВАЯ СТИК И КНОПКИ</div>'
+          if old_caption in html:
+              html = html.replace(old_caption, new_caption, 1)
+          elif 'СВАЙП ДЛЯ ОБЗОРА' not in html:
+              raise SystemExit("Camera-look instruction caption was not found.")
           old_hint = '<div id="orientation-hint" class="hidden">Для более удобного обзора поверните устройство горизонтально.</div>'
           new_hint = '<div id="orientation-hint" class="hidden" role="status" aria-live="polite"><span class="orientation-icon" aria-hidden="true">↻</span><strong>ПОВЕРНИТЕ ТЕЛЕФОН</strong><small>ИГРА РАССЧИТАНА НА ГОРИЗОНТАЛЬНЫЙ ЭКРАН</small></div>'
           if old_hint in html:
@@ -189,14 +227,16 @@ jobs:
           sw_path = Path("_site/sw.js")
           sw_source = sw_path.read_text()
           if "line04-shell-v3" in sw_source:
-              sw_source = sw_source.replace("line04-shell-v3", "line04-shell-v5", 1)
+              sw_source = sw_source.replace("line04-shell-v3", "line04-shell-v6", 1)
           elif "line04-shell-v4" in sw_source:
-              sw_source = sw_source.replace("line04-shell-v4", "line04-shell-v5", 1)
-          elif "line04-shell-v5" not in sw_source:
+              sw_source = sw_source.replace("line04-shell-v4", "line04-shell-v6", 1)
+          elif "line04-shell-v5" in sw_source:
+              sw_source = sw_source.replace("line04-shell-v5", "line04-shell-v6", 1)
+          elif "line04-shell-v6" not in sw_source:
               raise SystemExit("Service worker cache version was not recognized.")
           sw_path.write_text(sw_source)
 
-          print("Applied fog API fix, phonePulseClock declaration, start error guard, and landscape lock/fallback.")
+          print("Applied camera touch-capture fix, two-finger movement/look support, fog API compatibility, and landscape lock/fallback.")
 
           PY
 
@@ -208,7 +248,10 @@ jobs:
           grep -q "lock?.('landscape')" _site/src/main.js
           grep -q 'ПОВЕРНИТЕ ТЕЛЕФОН' _site/index.html
           grep -q 'app.scene.fog.type = pc.FOG_EXP2' _site/src/main.js
-          grep -q 'line04-shell-v5' _site/sw.js
+          grep -q 'line04-shell-v6' _site/sw.js
+          grep -q "const lookBlockedTargets" _site/src/main.js
+          grep -q "document.addEventListener('pointermove'" _site/src/main.js
+          grep -q 'СВАЙП ДЛЯ ОБЗОРА' _site/index.html
           node --check _site/src/main.js
           test -s _site/manifest.webmanifest
           echo "Verified static game package and mobile hotfixes."
