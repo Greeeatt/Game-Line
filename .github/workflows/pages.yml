@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     paths:
-      - "line04-pages-root.zip"
+      - "line04-pages-root.zip.b64"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
